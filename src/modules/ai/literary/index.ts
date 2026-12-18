@@ -1,7 +1,7 @@
 /**
  * 文学分析：按用户问题中的 URL/路径拉取文本，统计并摘要，返回结构化结果与 Markdown。
  *
- * 对外：export runLiteraryAnalysis、fetchTextFromUrl、LITERARY_SYSTEM_PROMPT、LITERARY_REPLY_SCHEMA。
+ * 对外：export runLiteraryAnalysis。
  * 依赖与约束：
  * - 依赖环境变量 GEMINI_API_KEY（主模型）、DEEPSEEK_API_KEY（失败回退）；拉取相对路径时依赖 PUBLIC_BASE_URL 或 PORT（默认 3333）。
  * - 拉文本失败时返回错误串（不抛错），交给模型自行说明限制。
@@ -11,22 +11,19 @@ import type { BaseMessage } from '@langchain/core/messages';
 import type { AgentResult } from '../types.js';
 import type { LiteraryInput } from './types.js';
 
-import { z } from 'zod';
 import { MemorySaver } from '@langchain/langgraph';
 import {
   createAgent,
   modelFallbackMiddleware,
-  tool,
   toolStrategy,
 } from 'langchain';
 
 import { createLlm } from '../llm.js';
 import { toAgentResult } from '../shared/agentResult.js';
 import { CLARIFY_REPLY_SCHEMA } from '../shared/clarifyReply.js';
+import { fetchTextFromUrlTool } from './tools.js';
 import { LITERARY_REPLY_SCHEMA } from './schema.js';
-
-export type { LiteraryInput, LiteraryReply } from './types.js';
-export { LITERARY_REPLY_SCHEMA } from './schema.js';
+import { LITERARY_SYSTEM_PROMPT } from './prompt.js';
 
 // ====== 类型定义 ======
 
@@ -40,9 +37,6 @@ interface LiteraryAgentInvokeResult {
 
 // ====== 常量 / 配置 ======
 
-/** fetch 超时（毫秒）；大文本或慢网时避免一直挂起 */
-const FETCH_TIMEOUT_MS = 120_000;
-
 /** 文学接口主模型；单次调用失败后再换 FALLBACK_LLM_NAME */
 const PRIMARY_LLM_NAME = 'gemini-3-flash-preview';
 
@@ -51,102 +45,6 @@ const FALLBACK_LLM_NAME = 'deepseek-flash';
 
 /** 本接口 checkpointer 线程，与订单接口分开，避免串状态 */
 const LITERARY_THREAD_ID = 'literary-analysis';
-
-/**
- * 文学分析 createAgent 的 system prompt（提示词）。
- * 只描述这一支：拉用户给出的那一个文本，再填 literary；缺路径时改走 clarify。
- */
-export const LITERARY_SYSTEM_PROMPT = `你负责文学/文档分析。调用 fetch_text_from_url 取用户给出的文本，然后用 literary 结构化回复作答。
-
-- 只对用户给出的那一个 URL/路径调用一次工具；不要探测其它路径。
-- 工具返回的全文即为完整语料：按换行切分后统计，直接给出数字。
-- 找不到目标子串时不要输出 daisyFirstLine。
-- 禁止臆造未在工具结果中出现的行数或行号。
-- literary 含 gatsbyLineCount、daisyFirstLine、summary、markdown。
-- markdown 必须写面向用户的 Markdown 正文（可含标题、列表），内容与结构化字段一致；不要把 JSON 原文塞进 markdown。
-- 缺少文档 URL 或路径时改用 clarify，question 向用户追问，不要臆造路径。
-- 最终不要用自由散文代替结构化回复。
-- 不要输出工具调用流水或过程报告。`;
-
-// ====== 工具执行 ======
-
-/**
- * 把相对路径收成可 fetch 的绝对 URL。
- * 相对路径（如 /great-gatsby-excerpt.txt）默认指向本服务 public 静态资源。
- *
- * @param url 用户或模型给出的路径/URL
- * @returns 可直接传给 fetch 的绝对 URL 字符串
- */
-function resolveFetchUrl(url: string): string {
-  const trimmed = url.trim();
-  // 已是完整 HTTP(S) 地址时直接使用，不拼接本地基址
-  if (/^https?:\/\//i.test(trimmed)) {
-    return trimmed;
-  }
-
-  // 未配置 PUBLIC_BASE_URL 时回退到本机端口（与服务监听端口保持一致）
-  const port = process.env.PORT ?? '3333';
-  const base = process.env.PUBLIC_BASE_URL ?? `http://127.0.0.1:${port}`;
-  return new URL(trimmed, base).toString();
-}
-
-/**
- * 按路径/URL 拉取纯文本；失败时返回错误串，交给模型自行说明限制。
- * 相对路径会解析到本服务静态目录（public/）。
- */
-export const fetchTextFromUrl = tool(
-  async ({ url }: { url: string }): Promise<string> => {
-    const resolvedUrl = resolveFetchUrl(url);
-    console.log('[ai] fetch_text_from_url 开始', { url, resolvedUrl });
-    // 为单次拉取挂载超时中止控制，防止慢网或大文件无限阻塞工具调用
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-
-    try {
-      const resp = await fetch(resolvedUrl, {
-        signal: controller.signal,
-      });
-
-      // 非 2xx 状态不抛错，转成可读错误串交由模型向用户解释
-      if (!resp.ok) {
-        const failed = `Fetch failed: HTTP ${resp.status} ${resp.statusText}`;
-        console.log('[ai] fetch_text_from_url 完成', {
-          url,
-          resolvedUrl,
-          failed,
-        });
-        return failed;
-      }
-
-      const text = await resp.text();
-      console.log('[ai] fetch_text_from_url 完成', {
-        url,
-        resolvedUrl,
-        textLength: text.length,
-      });
-      return text;
-    } catch (e) {
-      // 网络异常或超时中止同样转为错误串返回，避免中断 Agent 流程
-      const msg = e instanceof Error ? e.message : String(e);
-      const failed = `Fetch failed: ${msg}`;
-      console.log('[ai] fetch_text_from_url 完成', {
-        url,
-        resolvedUrl,
-        failed,
-      });
-      return failed;
-    } finally {
-      // 无论成功或失败均释放定时器，避免句柄泄漏
-      clearTimeout(timeoutId);
-    }
-  },
-  {
-    name: 'fetch_text_from_url',
-    description:
-      '从路径或 URL 拉取文档纯文本，供文学/文档统计、摘要、按行检索。相对路径（如 /great-gatsby-excerpt.txt）由本服务 public 提供。只对用户给出的那一个 URL/路径调用一次，不要探测其它路径；用户未给出路径时不要调用。',
-    schema: z.object({ url: z.string().min(1) }),
-  },
-);
 
 // ====== 分支执行 ======
 
@@ -170,7 +68,7 @@ async function invokeAgent(
   const agent = createAgent({
     model: primaryModel,
     // 仅挂载文本拉取工具，限制 Agent 行为边界
-    tools: [fetchTextFromUrl],
+    tools: [fetchTextFromUrlTool],
     systemPrompt: LITERARY_SYSTEM_PROMPT,
     // 限定最终只能产出文学分析结果或缺参追问两种结构化格式
     responseFormat: toolStrategy([

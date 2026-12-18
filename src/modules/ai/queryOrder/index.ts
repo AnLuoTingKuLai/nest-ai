@@ -1,7 +1,7 @@
 /**
  * 订单查询：按用户问题中的订单号调用 query_order，返回结构化状态与 Markdown。
  *
- * 对外：export runQueryOrder、queryOrder、ORDER_SYSTEM_PROMPT、QUERY_ORDER_REPLY_SCHEMA。
+ * 对外：export runQueryOrder。
  * 依赖与约束：
  * - 依赖环境变量 GEMINI_API_KEY（主模型）与 DEEPSEEK_API_KEY（单次失败回退模型）。
  * - 当前为演示占位实现，工具返回固定文案；实际项目中替换成订单数据库查询。
@@ -11,22 +11,19 @@ import type { BaseMessage } from '@langchain/core/messages';
 import type { AgentResult } from '../types.js';
 import type { QueryOrderInput } from './types.js';
 
-import { z } from 'zod';
 import { MemorySaver } from '@langchain/langgraph';
 import {
   createAgent,
   modelFallbackMiddleware,
-  tool,
   toolStrategy,
 } from 'langchain';
 
 import { createLlm } from '../llm.js';
 import { toAgentResult } from '../shared/agentResult.js';
 import { CLARIFY_REPLY_SCHEMA } from '../shared/clarifyReply.js';
+import { queryOrderTool } from './tools.js';
+import { ORDER_SYSTEM_PROMPT } from './prompt.js';
 import { QUERY_ORDER_REPLY_SCHEMA } from './schema.js';
-
-export type { QueryOrderInput, QueryOrderReply } from './types.js';
-export { QUERY_ORDER_REPLY_SCHEMA } from './schema.js';
 
 // ====== 类型定义 ======
 
@@ -49,42 +46,6 @@ const FALLBACK_LLM_NAME = 'deepseek-flash';
 /** 本接口 checkpointer 线程，与文学接口分开，避免串状态 */
 const ORDER_THREAD_ID = 'query-order';
 
-/**
- * 订单查询 createAgent 的 system prompt。
- * 只描述这一支：按订单号查询，再填 order；缺订单号时改走 clarify。
- */
-export const ORDER_SYSTEM_PROMPT = `你负责订单查询。调用 query_order 查询用户给出的订单，然后用 order 结构化回复作答。
-
-- 用户提到订单号、物流、发货、订单状态时使用 query_order。
-- order 含 orderId、status、markdown。
-- markdown 必须写面向用户的 Markdown 正文（可含标题、列表），说明订单号与状态，内容与结构化字段一致；不要把 JSON 原文塞进 markdown。
-- 缺少订单号时改用 clarify，question 向用户追问，不要臆造订单号。
-- 最终不要用自由散文代替结构化回复。
-- 不要输出工具调用流水或过程报告。`;
-
-// ====== 工具执行 ======
-
-/**
- * 根据订单编号查询订单状态；用户询问订单进度时由 Agent 调用。
- */
-export const queryOrder = tool(
-  async ({ orderId }: { orderId: string }): Promise<string> => {
-    console.log('[ai] query_order 开始', { orderId });
-    // 实际项目中替换成订单数据库查询
-    const result = `订单 ${orderId} 的状态：已发货`;
-    console.log('[ai] query_order 完成', { orderId, result });
-    return result;
-  },
-  {
-    name: 'query_order',
-    description:
-      '根据订单编号查询订单状态（发货/物流等）。仅在用户给出订单号或询问订单进度时使用；没有订单号时不要调用。',
-    schema: z.object({
-      orderId: z.string().describe('订单编号'),
-    }),
-  },
-);
-
 // ====== 分支执行 ======
 
 /**
@@ -99,13 +60,14 @@ async function invokeAgent(content: string): Promise<OrderAgentInvokeResult> {
     primary: PRIMARY_LLM_NAME,
     fallback: FALLBACK_LLM_NAME,
   });
-  // 预先创建主备模型，主模型单次调用异常时由 modelFallbackMiddleware 自动切换
+  // 主模型：默认优先调用；单次调用失败时，由下方 modelFallbackMiddleware 自动切换到 fallbackModel
   const primaryModel = await createLlm(PRIMARY_LLM_NAME);
+  // 备用模型：仅在主模型单次调用异常时接管当前请求
   const fallbackModel = await createLlm(FALLBACK_LLM_NAME);
   const agent = createAgent({
     model: primaryModel,
     // 仅挂载订单查询工具，限制 Agent 行为边界
-    tools: [queryOrder],
+    tools: [queryOrderTool],
     systemPrompt: ORDER_SYSTEM_PROMPT,
     // 限定最终只能产出订单结果或缺参追问两种结构化格式
     responseFormat: toolStrategy([
