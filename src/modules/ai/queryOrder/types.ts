@@ -1,5 +1,7 @@
 /**
  * 订单查询链相关类型。
+ *
+ * 对外接口：export QueryOrderInput、QueryOrderReply。
  */
 import { z } from 'zod';
 

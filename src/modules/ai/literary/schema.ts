@@ -14,6 +14,7 @@ export const LITERARY_REPLY_SCHEMA = z
   .object({
     // z.enum 生成 enum；z.literal 会生成 const，Gemini 函数声明不认 const
     kind: z.enum(['literary']).describe('固定为 literary，表示文学分析结果'),
+    // 按行去重统计包含 Gatsby 的行数
     gatsbyLineCount: z
       .number()
       .describe('包含子串 Gatsby 的行数（同行多次只计 1）'),
@@ -22,6 +23,7 @@ export const LITERARY_REPLY_SCHEMA = z
       .number()
       .optional()
       .describe('第一个包含 Daisy 的行号（从 1 起）；未找到则不要输出该字段'),
+    // 纯文本简短概要，独立于下方 markdown 便于结构化消费
     summary: z.string().describe('两句中性语言概要'),
     // 面向用户展示的 Markdown；与上方结构化字段并存，页面优先渲染此字段
     markdown: z

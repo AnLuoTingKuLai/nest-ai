@@ -1,5 +1,7 @@
 /**
  * 文学分析链相关类型。
+ *
+ * 对外接口：export LiteraryInput、LiteraryReply。
  */
 import { z } from 'zod';
 

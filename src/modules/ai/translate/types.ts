@@ -1,5 +1,7 @@
 /**
  * 翻译链相关类型。
+ *
+ * 对外接口：export TranslateInput、TranslateResult、TranslateStreamConfig。
  */
 import type { StreamCallConfig } from '../types.js';
 

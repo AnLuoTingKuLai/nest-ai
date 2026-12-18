@@ -2,7 +2,9 @@
  * 订单查询：按用户问题中的订单号调用 query_order，返回结构化状态与 Markdown。
  *
  * 对外：export runQueryOrder、queryOrder、ORDER_SYSTEM_PROMPT、QUERY_ORDER_REPLY_SCHEMA。
- * 约束：当前为演示占位实现，工具返回固定文案；实际项目中替换成订单数据库查询。
+ * 依赖与约束：
+ * - 依赖环境变量 GEMINI_API_KEY（主模型）与 DEEPSEEK_API_KEY（单次失败回退模型）。
+ * - 当前为演示占位实现，工具返回固定文案；实际项目中替换成订单数据库查询。
  * 说明：主模型 Gemini，单次失败再换 DeepSeek；缺订单号时走 clarify 追问。
  */
 import type { BaseMessage } from '@langchain/core/messages';
@@ -26,9 +28,13 @@ import { QUERY_ORDER_REPLY_SCHEMA } from './schema.js';
 export type { QueryOrderInput, QueryOrderReply } from './types.js';
 export { QUERY_ORDER_REPLY_SCHEMA } from './schema.js';
 
+// ====== 类型定义 ======
+
 /** invoke 原始返回值：上层经 toAgentResult 整理 */
 interface OrderAgentInvokeResult {
+  /** toolStrategy 产出的原始结构化对象，需经 isAgentStructuredResponse 校验 */
   structuredResponse?: unknown;
+  /** 本次 Agent 运行的完整消息轨迹 */
   messages?: BaseMessage[];
 }
 
@@ -93,17 +99,21 @@ async function invokeAgent(content: string): Promise<OrderAgentInvokeResult> {
     primary: PRIMARY_LLM_NAME,
     fallback: FALLBACK_LLM_NAME,
   });
+  // 预先创建主备模型，主模型单次调用异常时由 modelFallbackMiddleware 自动切换
   const primaryModel = await createLlm(PRIMARY_LLM_NAME);
   const fallbackModel = await createLlm(FALLBACK_LLM_NAME);
   const agent = createAgent({
     model: primaryModel,
+    // 仅挂载订单查询工具，限制 Agent 行为边界
     tools: [queryOrder],
     systemPrompt: ORDER_SYSTEM_PROMPT,
+    // 限定最终只能产出订单结果或缺参追问两种结构化格式
     responseFormat: toolStrategy([
       QUERY_ORDER_REPLY_SCHEMA,
       CLARIFY_REPLY_SCHEMA,
     ]),
     middleware: [modelFallbackMiddleware(fallbackModel)],
+    // 每次调用新建内存检查点，隔离各次请求的工具调用上下文
     checkpointer: new MemorySaver(),
   });
 
@@ -117,6 +127,7 @@ async function invokeAgent(content: string): Promise<OrderAgentInvokeResult> {
       },
     },
   );
+  // 仅用于日志观测，安全读取未校验对象的 kind 字段
   console.log('[ai] queryOrder.invokeAgent 完成', {
     messageCount: agentResult.messages?.length ?? 0,
     kind:
@@ -132,7 +143,9 @@ async function invokeAgent(content: string): Promise<OrderAgentInvokeResult> {
 
 /**
  * 查询订单：根据用户问题中的订单号返回状态与 Markdown。
+ *
  * @param input content 为用户原问题
+ * @returns 整理后的 AgentResult（含 structuredResponse 与 agentOutput）
  */
 export async function runQueryOrder(
   input: QueryOrderInput,
