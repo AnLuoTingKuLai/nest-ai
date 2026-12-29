@@ -3,7 +3,7 @@
  *
  * 对外接口：export fetchTextFromUrlTool。
  * 依赖与约束：
- * - 拉取相对路径时依赖 PUBLIC_BASE_URL 或 PORT（默认 3333），指向本服务 public 静态资源。
+ * - 拉取相对路径时依赖 PUBLIC_BASE_URL 或 PORT（默认 8000），指向本服务 public 静态资源。
  * - 拉文本失败时返回错误串（不抛错），交给模型自行说明限制。
  */
 import { z } from 'zod';
@@ -31,7 +31,7 @@ function resolveFetchUrl(url: string): string {
   }
 
   // 未配置 PUBLIC_BASE_URL 时回退到本机端口（与服务监听端口保持一致）
-  const port = process.env.PORT ?? '3333';
+  const port = process.env.PORT ?? '8000';
   const base = process.env.PUBLIC_BASE_URL ?? `http://127.0.0.1:${port}`;
   return new URL(trimmed, base).toString();
 }

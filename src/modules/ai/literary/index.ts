@@ -3,7 +3,7 @@
  *
  * 对外：export runLiteraryAnalysis。
  * 依赖与约束：
- * - 依赖环境变量 GEMINI_API_KEY（主模型）、DEEPSEEK_API_KEY（失败回退）；拉取相对路径时依赖 PUBLIC_BASE_URL 或 PORT（默认 3333）。
+ * - 依赖环境变量 GEMINI_API_KEY（主模型）、DEEPSEEK_API_KEY（失败回退）；拉取相对路径时依赖 PUBLIC_BASE_URL 或 PORT（默认 8000）。
  * - 拉文本失败时返回错误串（不抛错），交给模型自行说明限制。
  * 说明：主模型 Gemini，单次失败再换 DeepSeek；缺 URL/路径时走 clarify 追问。
  */

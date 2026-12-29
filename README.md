@@ -2,7 +2,7 @@
 
 NestJS + LangChain / LangGraph 后端：为前端翻译助手提供 AI HTTP 接口与静态资源。
 
-默认端口：`3333`（可用 `PORT` 覆盖）。
+默认端口：`8000`（可用 `PORT` 覆盖）。
 
 ## 技术栈
 
@@ -46,7 +46,7 @@ yarn start:dev
 | `OLLAMA_MODEL` | Ollama 模型名 |
 | `DEEPSEEK_API_KEY` / `DEEPSEEK_MODEL` | DeepSeek 云端 |
 | `GEMINI_API_KEY` / `GEMINI_MODEL` | Google Gemini |
-| `PORT` | HTTP 端口，默认 `3333` |
+| `PORT` | HTTP 端口，默认 `8000` |
 | `PUBLIC_BASE_URL` | 相对路径拉文本基址；默认 `http://127.0.0.1:$PORT` |
 
 加载顺序：先 `.env.develop`，再 `.env`（develop 优先）。
