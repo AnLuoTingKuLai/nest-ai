@@ -1,16 +1,16 @@
 /**
  * 统一组装接口返回，避免每个路由各自拼 code、data、message。
- * 成功码与 Python `core/response.py` 对齐：200 表示业务成功。
+ * 成功码与 Python `core/response.py` 对齐：0 表示业务成功。
  *
  * 对外接口：export SUCCESS_CODE、ApiResponse、success、fail。
  */
 
-// 成功时固定使用 200，前端据此判断业务是否成功
-export const SUCCESS_CODE = 200;
+// 成功时固定使用 0，前端据此判断业务是否成功
+export const SUCCESS_CODE = 0;
 
 /** 统一接口返回。列表接口 data 为数组，详情接口 data 为对象。 */
 export interface ApiResponse<T = unknown> {
-  /** 业务码，200 表示成功 */
+  /** 业务码，0 表示成功 */
   code: number;
   /** 业务数据，失败时一般为 null */
   data: T | null;
