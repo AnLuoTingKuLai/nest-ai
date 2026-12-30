@@ -7,7 +7,11 @@
 import { readdir } from 'node:fs/promises';
 
 import { Module, type Type } from '@nestjs/common';
+import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 import { createObserveModule } from '@nestjs/observe';
+
+import { ApiExceptionFilter } from './common/api-exception.filter.js';
+import { ApiResponseInterceptor } from './common/api-response.interceptor.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -76,6 +80,18 @@ const featureModules = await loadFeatureModules();
       serviceId: 'nest-ai-demo',
     }),
     ...featureModules,
+  ],
+  providers: [
+    // 所有控制器出参统一包成 { code, data, message }
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: ApiResponseInterceptor,
+    },
+    // 未捕获异常也走同一信封，避免前端再解析 Nest 默认错误体
+    {
+      provide: APP_FILTER,
+      useClass: ApiExceptionFilter,
+    },
   ],
 })
 export class AppModule {}
